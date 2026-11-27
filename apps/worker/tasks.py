@@ -487,6 +487,18 @@ async def fetch_login_code_job(ctx, account_id: int, job_id: str) -> None:
         try:
             session_string = await _get_session_string(db, account)
             result = await fetch_login_code(session_string)
+        except SessionDeadError:
+            # Sessiya Telegram'da tugatilgan. Akkaunt bizda hali «ulangan» ko'rinib turgan bo'lsa ham, uni EXPIRED
+            # deb belgilaymiz, xizmatlarini to'xtatamiz va egasiga xabar beramiz — status yolg'on «connected» bo'lib
+            # qolmasin. Kodni bu akkauntdan o'qib bo'lmaydi: akkaunt butunlay qayta ulanishi kerak.
+            await handle_session_dead(db, account.id, "login-kod: sessiya tugatilgan")
+            await _finish_job(
+                db,
+                job_id,
+                WorkerJobStatus.FAILED,
+                error="Akkaunt sessiyasi Telegram'da tugatilgan — kodni o'qib bo'lmaydi. Akkaunt EXPIRED belgilandi, egasiga xabar yuborildi; akkauntni butunlay qayta ulash kerak.",
+            )
+            return
         except LoginCodeError as exc:
             await _finish_job(db, job_id, WorkerJobStatus.FAILED, error=str(exc))
             return

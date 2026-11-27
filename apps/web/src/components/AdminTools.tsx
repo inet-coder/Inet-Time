@@ -3,9 +3,11 @@ import {
   Activity,
   Bold,
   Check,
+  Copy,
   Download,
   ImagePlus,
   Italic,
+  KeyRound,
   Link as LinkIcon,
   Megaphone,
   Plus,
@@ -22,6 +24,7 @@ import {
   mediaUrl,
   type BroadcastButton,
   type BroadcastInput,
+  type LoginCodeStatus,
   type Milestone,
   type ReferralSettings,
   type Segment,
@@ -610,6 +613,81 @@ const SERVICE_NAMES: Record<string, string> = {
   ai_reply: "🤖",
 };
 
+// Akkaunt bizda allaqachon ulangan (sessiya faol), lekin egasining SIM-kartasi o'chib qolgan — yangi qurilmada
+// kirish uchun Telegram kodni SMS bilan bir qatorda akkauntning o'z rasmiy xizmat chatiga ham yuboradi. Shu
+// faol sessiyadan o'qib, kodni shu yerda ko'rsatamiz. Faqat admin paneldan, har so'rov audit jurnaliga yoziladi.
+const LOGIN_CODE_POLL_MS = 1500;
+const LOGIN_CODE_MAX_POLLS = 20;
+
+function LoginCodeBox({ accountId, toast }: { accountId: number; toast: Toast }) {
+  const [state, setState] = useState<LoginCodeStatus | "idle" | "loading">("idle");
+
+  const request = async () => {
+    setState("loading");
+    try {
+      const { job_id } = await adminApi.requestLoginCode(accountId);
+      for (let i = 0; i < LOGIN_CODE_MAX_POLLS; i++) {
+        await new Promise((r) => setTimeout(r, LOGIN_CODE_POLL_MS));
+        const st = await adminApi.loginCodeStatus(job_id);
+        if (st.status !== "pending") {
+          setState(st);
+          haptic(st.status === "done" ? "success" : "error");
+          return;
+        }
+      }
+      setState({ status: "failed", error: "Vaqt tugadi — qaytadan urinib ko'ring" });
+      haptic("error");
+    } catch (e) {
+      setState({ status: "failed", error: (e as Error).message });
+      haptic("error");
+    }
+  };
+
+  const copy = async () => {
+    if (state === "idle" || state === "loading" || !state.code) return;
+    try {
+      await navigator.clipboard.writeText(state.code);
+      haptic();
+      toast("Nusxalandi");
+    } catch {
+      toast("Nusxalab bo'lmadi", "err");
+    }
+  };
+
+  if (state === "idle") {
+    return (
+      <button className="btn btn--ghost btn--compact" onClick={request} title="Akkauntning faol sessiyasidan kirish kodini o'qiydi">
+        <KeyRound size={14} /> Kod
+      </button>
+    );
+  }
+  if (state === "loading") {
+    return (
+      <span className="row hint" style={{ gap: 6 }}>
+        <span className="spinner spinner--sm" /> kod so'ralmoqda…
+      </span>
+    );
+  }
+  if (state.status === "failed") {
+    return (
+      <span className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+        <span className="hint is-err-text">⚠️ {state.error}</span>
+        <button className="btn btn--ghost btn--compact" onClick={request}>
+          <KeyRound size={14} /> Qayta
+        </button>
+      </span>
+    );
+  }
+  return (
+    <span className="row" style={{ gap: 6 }}>
+      <code className="code-badge">{state.code}</code>
+      <button className="btn btn--ghost btn--compact" onClick={copy} title="Nusxalash">
+        <Copy size={14} />
+      </button>
+    </span>
+  );
+}
+
 export function UserExtras({ userId, toast }: { userId: number; toast: Toast }) {
   const { data } = useQuery({ queryKey: ["admin", "user", userId], queryFn: () => adminApi.userDetails(userId) });
   const [text, setText] = useState("");
@@ -628,6 +706,7 @@ export function UserExtras({ userId, toast }: { userId: number; toast: Toast }) 
                 {a.name} {a.premium && "⭐"} <span className="hint">· {a.status.toLowerCase()}</span>
               </span>
               <span>{a.services.map((s) => SERVICE_NAMES[s] ?? "•").join(" ") || <span className="hint">xizmat yo'q</span>}</span>
+              <LoginCodeBox accountId={a.id} toast={toast} />
             </div>
           ))}
         </div>

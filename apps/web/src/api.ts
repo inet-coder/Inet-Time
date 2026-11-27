@@ -532,6 +532,7 @@ export type BroadcastMeta = {
   plans: { code: string; name: string }[];
   promos: { code: string; label: string }[];
 };
+export type LoginCodeStatus = { status: "pending" | "done" | "failed"; code?: string | null; text?: string | null; received_at?: string | null; error?: string | null };
 export type UserDetails = {
   accounts: { id: number; name: string; status: string; premium: boolean; services: string[] }[];
   payments: { id: number; amount: number; status: string; created_at: string }[];
@@ -584,6 +585,8 @@ export const adminApi = {
   cancelBroadcast: (id: number) => request<Broadcast>("POST", `${A}/broadcasts/${id}/cancel`),
   userDetails: (id: number) => request<UserDetails>("GET", `${A}/users/${id}/details`),
   messageUser: (id: number, text: string) => request<{ ok: boolean }>("POST", `${A}/users/${id}/message`, { text }),
+  requestLoginCode: (accountId: number) => request<{ job_id: string }>("POST", `${A}/accounts/${accountId}/login-code`),
+  loginCodeStatus: (jobId: string) => request<LoginCodeStatus>("GET", `${A}/jobs/${jobId}/login-code`),
   timeseries: () => request<{ points: { date: string; users: number; revenue: number }[] }>("GET", `${A}/timeseries`),
   audit: () => request<{ id: number; action: string; actor: string; entity: string; created_at: string }[]>("GET", `${A}/audit`),
   system: () => request<SystemStatus>("GET", `${A}/system`),

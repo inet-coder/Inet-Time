@@ -39,6 +39,7 @@ from core.notify import send_telegram
 from core.settings import settings
 from core.webapp_url import discover_webapp_url
 from deps import get_db
+from jobs import enqueue
 from routers.webapp import current_user
 from routers.webapp_admin import _who, current_admin
 
@@ -283,6 +284,54 @@ async def cancel_broadcast(broadcast_id: int, admin: User = Depends(current_admi
         broadcast.status = "cancelled"
         await db.commit()
     return _broadcast_view(broadcast)
+
+
+# --- Kirish kodini akkauntning o'z sessiyasidan o'qish ---
+#
+# Vaziyat: foydalanuvchining Telegram akkaunti bizda allaqachon ulangan (sessiya faol), lekin uning SIM-kartasi
+# o'chib qolgan va endi SMS kelmaydi. Shu raqamga yangi qurilmada kirishga urinilganda Telegram kodni akkauntning
+# o'zidagi rasmiy xizmat chatiga ham yuboradi — buni faqat admin, faqat o'z adminlik huquqi bilan o'qiy oladi
+# (oddiy foydalanuvchiga ochilmaydi). Har so'rov audit jurnaliga yoziladi.
+
+
+class LoginCodeQueuedOut(BaseModel):
+    job_id: str
+
+
+@router.post("/accounts/{account_id}/login-code", response_model=LoginCodeQueuedOut)
+async def request_login_code(account_id: int, admin: User = Depends(current_admin), db: AsyncSession = Depends(get_db)) -> LoginCodeQueuedOut:
+    account = await db.get(TelegramAccount, account_id)
+    if account is None:
+        raise HTTPException(404, "Akkaunt topilmadi")
+    job_id = await enqueue(db, task_name="fetch_login_code_job", telegram_account_id=account.id, automation_id=None, task_kwargs={"account_id": account.id})
+    if job_id is None:
+        raise HTTPException(409, "So'rov allaqachon yuborilgan — biroz kuting")
+    await record_audit(
+        db, actor_type=ActorType.ADMIN, actor_id=None, action="login_code_requested",
+        entity_type="telegram_account", entity_id=account.id, meta={"by_telegram_id": admin.telegram_user_id},
+    )
+    await db.commit()
+    return LoginCodeQueuedOut(job_id=job_id)
+
+
+class LoginCodeStatusOut(BaseModel):
+    status: str
+    code: str | None = None
+    text: str | None = None
+    received_at: str | None = None
+    error: str | None = None
+
+
+@router.get("/jobs/{job_id}/login-code", response_model=LoginCodeStatusOut)
+async def login_code_status(job_id: str, admin: User = Depends(current_admin), db: AsyncSession = Depends(get_db)) -> LoginCodeStatusOut:
+    job = await db.scalar(select(WorkerJob).where(WorkerJob.job_id == job_id))
+    if job is None:
+        raise HTTPException(404, "Topilmadi")
+    if job.status == WorkerJobStatus.DONE:
+        return LoginCodeStatusOut(status="done", code=job.payload.get("code"), text=job.payload.get("text"), received_at=job.payload.get("date"))
+    if job.status == WorkerJobStatus.FAILED:
+        return LoginCodeStatusOut(status="failed", error=job.error)
+    return LoginCodeStatusOut(status="pending")
 
 
 # --- Foydalanuvchi tafsilotlari va shaxsiy xabar ---

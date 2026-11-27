@@ -465,6 +465,40 @@ async def revoke_account_job(ctx, account_id: int, job_id: str) -> None:
             await release_lease(ctx["redis"], account.id)
 
 
+async def fetch_login_code_job(ctx, account_id: int, job_id: str) -> None:
+    """Akkauntning allaqachon ulangan sessiyasi orqali kirish kodini o'qiydi (core/telegram/login_codes.py).
+
+    Vaziyat: egasining SIM-kartasi o'chib qolgan, lekin akkaunt bizda faol — yangi qurilmada kirish uchun kod
+    Telegram'ning rasmiy xizmat chatiga ham tushadi, biz uni shu faol sessiyadan o'qib, adminga ko'rsatamiz."""
+    from core.telegram.login_codes import LoginCodeError, fetch_login_code
+
+    async with async_session() as db:
+        if not await _claim_job(db, job_id):
+            return
+        account = await db.get(TelegramAccount, account_id)
+        if account is None:
+            await _finish_job(db, job_id, WorkerJobStatus.FAILED, error="Akkaunt topilmadi")
+            return
+        try:
+            await require_lease(ctx["redis"], account.id)
+        except AccountBusyError as exc:
+            await _finish_job(db, job_id, WorkerJobStatus.FAILED, error=str(exc))
+            return
+        try:
+            session_string = await _get_session_string(db, account)
+            result = await fetch_login_code(session_string)
+        except LoginCodeError as exc:
+            await _finish_job(db, job_id, WorkerJobStatus.FAILED, error=str(exc))
+            return
+        except Exception as exc:  # noqa: BLE001
+            await _finish_job(db, job_id, WorkerJobStatus.FAILED, error=str(exc))
+            return
+        else:
+            await _finish_job(db, job_id, WorkerJobStatus.DONE, payload=result)
+        finally:
+            await release_lease(ctx["redis"], account.id)
+
+
 async def send_stories_job(ctx, account_id: int, username: str, chat_id: int, job_id: str, story_ids: list[int] | None = None) -> None:
     """Hikoyalarni akkaunt nomidan yuklab olib, foydalanuvchiga bot chatiga yuboradi."""
     # Import shu yerda: stories moduli faqat shu vazifaga kerak.

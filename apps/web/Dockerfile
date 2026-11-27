@@ -1,9 +1,10 @@
+# syntax=docker/dockerfile:1
 FROM node:20-slim AS build
 
 WORKDIR /app
 
 COPY apps/web/package.json ./package.json
-RUN npm install
+RUN --mount=type=cache,target=/root/.npm npm install
 
 COPY apps/web ./
 RUN npm run build
